@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OneDrive
+Comment=Sign in to OneDrive and see sync status
+Exec=onedrive-gui
+Icon=weather-overcast
+Terminal=false
+Categories=Network;FileTransfer;GTK;
+Keywords=onedrive;sync;cloud;microsoft;
+StartupNotify=true
+DBusActivatable=false
+X-GNOME-UsesNotifications=false
