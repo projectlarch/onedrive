@@ -1,0 +1,29 @@
+#!/bin/sh
+# Entry point of the OneDrive AppImage.
+#
+#   OneDrive.AppImage                 -> the GUI
+#   OneDrive.AppImage <any args>      -> the bundled onedrive client with those args
+#                                        (e.g. a systemd unit's ExecStart=... --monitor)
+#   onedrive [args]                   -> always the client, when started through a link
+#                                        named "onedrive" (a Sawmill command link)
+#
+# The AppImage runtime puts the original argv[0] in $ARGV0. When this AppDir is run
+# directly (extracted, or during a build test) $0 is used instead.
+#
+# Nothing here changes the environment: the client finds its few bundled libraries
+# through an $ORIGIN rpath, and the GUI runs on Larch OS's own Python and GTK. So the
+# browser and file manager they start see the user's normal environment.
+
+HERE=$(dirname "$(readlink -f "$0")")
+
+if [ $# -gt 0 ] || [ "$(basename -- "${ARGV0:-$0}")" = onedrive ]; then
+  exec "$HERE/usr/bin/onedrive" "$@"
+fi
+
+# -I: ignore PYTHONPATH, user site-packages and the current directory.
+exec /usr/bin/python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+from onedrive_gui.app import main
+sys.exit(main())
+' "$HERE/usr/share/onedrive-gui"

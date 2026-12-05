@@ -25,12 +25,22 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 APP_DIR_NAME = "onedrive-gui"
-SETTINGS_PATH = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP_DIR_NAME / "settings.json"
+CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+SETTINGS_PATH = CONFIG_HOME / APP_DIR_NAME / "settings.json"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / APP_DIR_NAME
+
+# Running from the OneDrive AppImage (see appimage/AppRun): the client is bundled next to
+# the GUI, and the AppImage itself is what the systemd unit runs (`<AppImage> --monitor`).
+APPIMAGE = os.environ.get("APPIMAGE", "")
+APPDIR = os.environ.get("APPDIR", "")
+IN_APPIMAGE = bool(APPIMAGE and APPDIR)
+
+# Where files are synced unless the client's config says otherwise.
+DEFAULT_SYNC_DIR = "~/Onedrive"
 
 DEFAULT_SETTINGS = {
     # Command used to invoke the client. A list, or a shell-style string.
-    "onedrive_command": ["onedrive"],
+    "onedrive_command": [f"{APPDIR}/usr/bin/onedrive"] if IN_APPIMAGE else ["onedrive"],
     # The client's --confdir.
     "confdir": "~/.config/onedrive",
     # systemd unit running `onedrive --monitor`, and whether it is a --user unit.
@@ -157,7 +167,26 @@ class OneDriveClient:
 
     def sync_dir(self, config: dict[str, str] | None = None) -> Path:
         config = config if config is not None else self.read_config()
-        return Path(os.path.expanduser(config.get("sync_dir", "~/OneDrive")))
+        return Path(os.path.expanduser(config.get("sync_dir", "~/OneDrive")))   # the client's default
+
+    def ensure_config(self) -> None:
+        """Before the first sign-in, make the client sync to DEFAULT_SYNC_DIR.
+
+        Only adds `sync_dir` when the config has none and there is no saved sign-in:
+        changing it once the client has synced would force a full --resync.
+        """
+        if self.refresh_token_path.exists() or "sync_dir" in self.read_config():
+            return
+        self.confdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self.confdir / "config"
+        try:
+            text = path.read_text()
+        except FileNotFoundError:
+            text = ""
+        if text and not text.endswith("\n"):
+            text += "\n"
+        path.write_text(f'{text}sync_dir = "{DEFAULT_SYNC_DIR}"\n')
+        path.chmod(0o600)
 
     # ---- systemd -----------------------------------------------------------
     def _systemctl(self, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -174,14 +203,111 @@ class OneDriveClient:
         loaded = props.get("LoadState") == "loaded"
         return loaded, props.get("ActiveState", "unknown"), props.get("UnitFileState") == "enabled"
 
-    def service_action(self, action: str) -> tuple[bool, str]:
-        """action: start | stop | restart | enable | disable"""
-        args = [action, self.settings["service"]]
+    def service_action(self, action: str, *flags: str) -> tuple[bool, str]:
+        """action: start | stop | restart | enable | disable; flags e.g. --now"""
+        args = [action, *flags, self.settings["service"]]
         try:
             res = self._systemctl(*args)
         except (OSError, subprocess.SubprocessError) as exc:
             return False, str(exc)
         return res.returncode == 0, (res.stderr or res.stdout).strip()
+
+    # ---- the AppImage's own systemd unit -----------------------------------
+    _UNIT_MARKER = "# Written by OneDrive GUI"
+
+    def _manages_unit(self) -> bool:
+        return (IN_APPIMAGE and self.settings["service_user_scope"]
+                and self.settings["service"] == "onedrive.service")
+
+    @property
+    def unit_path(self) -> Path:
+        return CONFIG_HOME / "systemd" / "user" / self.settings["service"]
+
+    @staticmethod
+    def _unit_quote(arg: str) -> str:
+        # systemd unit syntax: double quotes, backslash escapes, %% for %, $$ for $
+        arg = arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+        return f'"{arg}"'
+
+    def _unit_text(self) -> str:
+        return f"""{self._UNIT_MARKER}; it keeps ExecStart pointing at the AppImage.
+[Unit]
+Description=OneDrive sync (OneDrive AppImage)
+Documentation=https://github.com/projectlarch/onedrive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart={self._unit_quote(APPIMAGE)} --monitor
+Restart=on-failure
+RestartSec=3
+RestartPreventExitStatus=126
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target
+"""
+
+    def _active_since(self) -> float | None:
+        """When the service last became active (epoch seconds), or None."""
+        try:
+            out = self._systemctl("show", "--timestamp=unix", "-p", "ActiveEnterTimestamp",
+                                  self.settings["service"], timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        m = re.search(r"=@(\d+)", out)
+        return float(m.group(1)) if m else None
+
+    def ensure_service_unit(self) -> None:
+        """Keep the user unit that runs `<this AppImage> --monitor` current.
+
+        Writes it if missing, or rewrites it when the AppImage has moved. A unit at that
+        path that we didn't write is left alone. If the AppImage file is newer than the
+        running service (Sawmill replaced it with an update), restarts the service so the
+        new client is used. Does nothing outside the AppImage.
+        """
+        if not self._manages_unit():
+            return
+        wanted = self._unit_text()
+        try:
+            current = self.unit_path.read_text()
+        except FileNotFoundError:
+            current = None
+        except OSError:
+            return
+        if current is not None and not current.startswith(self._UNIT_MARKER):
+            return
+        _, active, _ = self.service_state()
+        running = active in ("active", "activating", "reloading")
+        if current != wanted:
+            try:
+                self.unit_path.parent.mkdir(parents=True, exist_ok=True)
+                self.unit_path.write_text(wanted)
+                self._systemctl("daemon-reload")
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"onedrive-gui: couldn't update {self.unit_path}: {exc}")
+                return
+            if running:
+                self.service_action("restart")
+            return
+        if running:
+            since = self._active_since()
+            try:
+                updated = os.stat(APPIMAGE).st_mtime
+            except OSError:
+                return
+            if since is not None and updated > since:
+                self.service_action("restart")
+
+    def enable_sync(self) -> tuple[bool, str]:
+        """After signing in: run the sync service now and at every login."""
+        if self._manages_unit():
+            self.ensure_service_unit()
+            return self.service_action("enable", "--now")
+        loaded, _, _ = self.service_state()
+        if loaded:
+            return self.service_action("start")
+        return False, f"{self.settings['service']} isn't installed"
 
     # ---- status ------------------------------------------------------------
     def read_monitor_status(self) -> dict | None:
@@ -370,7 +496,11 @@ class OneDriveClient:
     # ---- sign out ----------------------------------------------------------
     def sign_out(self) -> tuple[bool, str]:
         loaded, _, _ = self.service_state()
-        if loaded:
+        if loaded and self._manages_unit():
+            # Signing in enabled the AppImage's unit; signed out it would only fail at
+            # every login, so turn it off as well as stopping it.
+            self.service_action("disable", "--now")
+        elif loaded:
             self.service_action("stop")
         try:
             res = _run([*self.base_args(), "--logout"], timeout=60)
@@ -428,6 +558,7 @@ class AuthSession:
         import pty
         import tty
 
+        self.client.ensure_config()
         # A monitor process without a token just fails/restarts; stop it while we authenticate.
         loaded, active, _ = self.client.service_state()
         if loaded and active != "inactive":
@@ -504,9 +635,7 @@ class AuthSession:
         if quota:
             self.client.store_quota(quota)
         if ok:
-            loaded, _, _ = self.client.service_state()
-            if loaded:
-                self.client.service_action("start")
+            self.client.enable_sync()
         message = "" if ok else (next((l for l in reversed(self.output) if l.strip()), "")
                                  or f"onedrive exited with code {code}")
         self.on_done(ok, message, quota)

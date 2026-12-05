@@ -649,6 +649,9 @@ class OneDriveApp(Adw.Application):
         self.hold()   # keep running while hidden in the tray; released on quit
         GLib.timeout_add_seconds(POLL_SECONDS, self._tick)
         self.refresh()
+        # AppImage: keep the sync unit pointing at this AppImage, and restart the sync
+        # if the AppImage was updated since it started. No-op otherwise.
+        run_async(self.client.ensure_service_unit, lambda _result: self.refresh())
 
     def do_activate(self):
         if self.start_hidden:

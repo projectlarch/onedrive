@@ -1,0 +1,128 @@
+name: Build
+
+# Nightly: if the newest abraunegg/onedrive release is not what this repo's latest release
+# is based on, build AppImages for x86_64 and aarch64 and publish them as that same tag
+# (e.g. v2.5.12).
+#
+# Run it by hand (Actions → Build → Run workflow) to publish GUI or packaging changes:
+# it always builds, as the next sub-version of the client version (v2.5.12.1, v2.5.12.2, …;
+# see appimage/release-tag.sh for why not v2.5.12-a). Leave "client_version" empty for the
+# latest upstream release. Sawmill offers the most recently published release, so building
+# an older client_version by hand makes that the update users get.
+on:
+  schedule:
+    - cron: '43 3 * * *'
+  workflow_dispatch:
+    inputs:
+      client_version:
+        description: abraunegg/onedrive tag to build (empty = latest release)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      client: ${{ steps.tag.outputs.client }}
+      tag: ${{ steps.tag.outputs.tag }}
+      build: ${{ steps.tag.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decide what to build
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && 'manual' || 'nightly' }}
+          CLIENT_VERSION: ${{ inputs.client_version }}
+        run: |
+          sh appimage/release-tag.sh "$MODE" $CLIENT_VERSION > decision.txt
+          cat decision.txt
+          cat decision.txt >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Larch OS's Fedora release (../os/system/config/fedora-release): the client then links
+    # against the same libcurl/sqlite/dbus/libnotify Larch ships.
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            git make gcc findutils binutils file patchelf librsvg2-tools \
+            ldc libcurl-devel sqlite-devel dbus-devel libnotify-devel \
+            python3 python3-gobject gtk4 libadwaita
+
+      - uses: actions/checkout@v4
+
+      - name: Build the AppImage
+        env:
+          CLIENT_VERSION: ${{ needs.check.outputs.client }}
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh appimage/build.sh
+
+      - name: Smoke test
+        env:
+          CLIENT_VERSION: ${{ needs.check.outputs.client }}
+        run: |
+          app=$(ls dist/*.AppImage)
+          chmod +x "$app"
+          # with arguments: the bundled client
+          "$app" --appimage-extract-and-run --version | tee version.txt
+          grep -qF "${CLIENT_VERSION#v}" version.txt
+          "$app" --appimage-extract >/dev/null
+          # the client resolves every library from the AppDir or the (Larch-equivalent) system
+          if ldd squashfs-root/usr/bin/onedrive | grep 'not found'; then exit 1; fi
+          # the GUI imports with the system's Python, PyGObject, GTK 4 and libadwaita
+          python3 -I -c 'import sys; sys.path.insert(0, "squashfs-root/usr/share/onedrive-gui"); import onedrive_gui.app'
+          file -L squashfs-root/.DirIcon | grep -q 'PNG image data, 256 x 256'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppImage-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: AppImage-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          CLIENT: ${{ needs.check.outputs.client }}
+        run: |
+          cd dist
+          sha256sum *.AppImage *.zsync > SHA256SUMS
+          ls -la
+          gh release create "$TAG" *.AppImage *.zsync SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "OneDrive $TAG" \
+            --notes "OneDrive GUI with the abraunegg/onedrive client $CLIENT, as an AppImage for Larch OS. Run it without arguments for the GUI; with arguments it runs the client (e.g. \`--monitor\`). Client changelog: https://github.com/abraunegg/onedrive/releases/tag/$CLIENT"
