@@ -34,7 +34,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       build: ${{ steps.tag.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Decide what to build
         id: tag
@@ -68,9 +68,9 @@ jobs:
           dnf -y install --setopt=install_weak_deps=False \
             git make gcc findutils binutils file patchelf librsvg2-tools \
             ldc libcurl-devel sqlite-devel dbus-devel libnotify-devel \
-            python3 python3-gobject gobject-introspection gtk4 libadwaita
+            python3 python3-gobject gobject-introspection gtk4 libadwaita appstream
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the AppImage
         env:
@@ -94,8 +94,9 @@ jobs:
           # the GUI imports with the system's Python, PyGObject, GTK 4 and libadwaita
           python3 -I -c 'import sys; sys.path.insert(0, "squashfs-root/usr/share/onedrive-gui"); import onedrive_gui.app'
           file -L squashfs-root/.DirIcon | grep -q 'PNG image data, 256 x 256'
+          appstreamcli validate --no-net --explain squashfs-root/usr/share/metainfo/org.larchos.OneDrive.appdata.xml
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: AppImage-${{ matrix.arch }}
           path: dist
@@ -107,7 +108,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: AppImage-*
           path: dist

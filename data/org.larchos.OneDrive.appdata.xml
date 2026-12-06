@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: what software centers and AppImage catalogs show for the app.
+     appimage/build.sh fills in the <releases> entry for the version being built. -->
+<component type="desktop-application">
+  <id>org.larchos.OneDrive</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>OneDrive</name>
+  <summary>Sign in to OneDrive and see sync status</summary>
+  <description>
+    <p>
+      A small GTK 4 / libadwaita front-end for the abraunegg/onedrive Linux client,
+      which is bundled. The GUI does not sync anything itself: it signs you in, runs
+      the client as a background service, and shows its status.
+    </p>
+    <ul>
+      <li>Sign in with your browser</li>
+      <li>See whether OneDrive is up to date, syncing, offline or paused</li>
+      <li>See recently uploaded, downloaded, moved and deleted files</li>
+      <li>See how much storage is used</li>
+      <li>Sync now, pause, or start syncing at login</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.larchos.OneDrive.desktop</launchable>
+  <icon type="stock">org.larchos.OneDrive</icon>
+  <developer id="org.larchos">
+    <name>Project Larch</name>
+  </developer>
+  <url type="homepage">https://github.com/projectlarch/onedrive</url>
+  <url type="bugtracker">https://github.com/projectlarch/onedrive/issues</url>
+  <categories>
+    <category>Network</category>
+    <category>FileTransfer</category>
+  </categories>
+  <keywords>
+    <keyword>onedrive</keyword>
+    <keyword>sync</keyword>
+    <keyword>cloud</keyword>
+    <keyword>microsoft</keyword>
+  </keywords>
+  <provides>
+    <binary>onedrive</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <!-- @RELEASE@ -->
+  </releases>
+</component>

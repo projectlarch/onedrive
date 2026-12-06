@@ -82,6 +82,10 @@ find "$APPDIR/usr/share/onedrive-gui" -name __pycache__ -prune -exec rm -rf {} +
 install -m 755 "$ROOT/appimage/AppRun" "$APPDIR/AppRun"
 cp "$ROOT/data/org.larchos.OneDrive.desktop" "$APPDIR/"
 cp "$ROOT/data/org.larchos.OneDrive.svg" "$APPDIR/"
+# AppStream metadata, with this build as its release
+mkdir -p "$APPDIR/usr/share/metainfo"
+sed "s|<!-- @RELEASE@ -->|<release version=\"$VERSION\" date=\"$(date -u +%Y-%m-%d)\"><url>https://github.com/$REPO/releases/tag/$RELEASE_TAG</url></release>|" \
+  "$ROOT/data/org.larchos.OneDrive.appdata.xml" > "$APPDIR/usr/share/metainfo/org.larchos.OneDrive.appdata.xml"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 cp "$ROOT/data/org.larchos.OneDrive.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/"
 # appimagetool makes .DirIcon (the icon file managers and app stores show) from a PNG only
