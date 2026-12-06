@@ -385,7 +385,7 @@ class OneDriveWindow(Adw.ApplicationWindow):
         self._recent_key = key
         self.recent_list.remove_all()
         labels = {"up": ("↑ Uploaded", "dir-up"), "down": ("↓ Downloaded", "dir-down"),
-                  "deleted": ("✕ Deleted", "dir-del")}
+                  "deleted": ("✕ Deleted", "dir-del"), "moved": ("→ Moved", "dir-up")}
         for ev in snap.recent:
             name = ev.path.rsplit("/", 1)[-1]
             folder = ev.path.rsplit("/", 1)[0] if "/" in ev.path else ""

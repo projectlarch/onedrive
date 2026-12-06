@@ -92,8 +92,9 @@ def _parse_iso(value: str | None) -> datetime | None:
 @dataclass
 class FileEvent:
     path: str              # path relative to the sync dir
-    direction: str         # "up" | "down" | "deleted"
+    direction: str         # "up" | "down" | "deleted" | "moved"
     when: datetime | None
+    old_path: str = ""     # for "moved": where the item used to be
 
 
 @dataclass
@@ -366,8 +367,21 @@ WantedBy=default.target
     _PATTERNS = [
         (re.compile(r"^Downloading file:?\s+(?P<p>.+?)\s+\.\.\.\s*done"), "down"),
         (re.compile(r"^Uploading (?:new |modified |changed )?file:?\s+(?P<p>.+?)\s+\.\.\.\s*done"), "up"),
+        # deleted locally, removed online
         (re.compile(r"^Deleting item from Microsoft OneDrive:\s+(?P<p>.+?)\s*$"), "deleted"),
+        # deleted online, removed here
+        (re.compile(r"^Deleting local (?:file|directory|folder|item):\s+(?P<p>.+?)\s*$"), "deleted"),
+        # moved/renamed (online or locally)
+        (re.compile(r"^Moving (?P<old>.+?) to (?P<p>.+?)\s*$"), "moved"),
     ]
+
+    @staticmethod
+    def _clean(path: str) -> str:
+        # New local files are logged as "./name"; strip that so the path
+        # is relative to the sync dir like every other entry.
+        while path.startswith("./"):
+            path = path[2:]
+        return path
     _LOGFILE_TS = re.compile(r"^\[(?P<ts>[^\]]+)\]\s*(?P<msg>.*)$")
 
     def _parse_line(self, msg: str, when: datetime | None) -> FileEvent | None:
@@ -375,12 +389,8 @@ WantedBy=default.target
         for pattern, direction in self._PATTERNS:
             m = pattern.match(msg)
             if m:
-                # New local files are logged as "./name"; strip that so the path
-                # is relative to the sync dir like every other entry.
-                path = m.group("p")
-                while path.startswith("./"):
-                    path = path[2:]
-                return FileEvent(path, direction, when)
+                old = self._clean(m.group("old")) if "old" in pattern.groupindex else ""
+                return FileEvent(self._clean(m.group("p")), direction, when, old)
         return None
 
     def _events_from_journal(self) -> list[FileEvent]:
@@ -442,6 +452,8 @@ WantedBy=default.target
         events = self._events_from_journal() or self._events_from_logfile()
         newest: dict[str, FileEvent] = {}
         for ev in events:              # chronological: later entries win
+            if ev.old_path:            # the old location no longer exists
+                newest.pop(ev.old_path, None)
             newest.pop(ev.path, None)
             newest[ev.path] = ev
         recent = list(reversed(newest.values()))[: int(self.settings["recent_files"])]
