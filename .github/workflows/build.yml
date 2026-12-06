@@ -68,7 +68,7 @@ jobs:
           dnf -y install --setopt=install_weak_deps=False \
             git make gcc findutils binutils file patchelf librsvg2-tools \
             ldc libcurl-devel sqlite-devel dbus-devel libnotify-devel \
-            python3 python3-gobject gtk4 libadwaita
+            python3 python3-gobject gobject-introspection gtk4 libadwaita
 
       - uses: actions/checkout@v4
 
