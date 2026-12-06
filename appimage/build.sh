@@ -81,6 +81,9 @@ find "$APPDIR/usr/share/onedrive-gui" -name __pycache__ -prune -exec rm -rf {} +
 # ---- AppDir metadata --------------------------------------------------------
 install -m 755 "$ROOT/appimage/AppRun" "$APPDIR/AppRun"
 cp "$ROOT/data/org.larchos.OneDrive.desktop" "$APPDIR/"
+# also where AppStream validation (appimagetool runs it) looks for the launchable
+mkdir -p "$APPDIR/usr/share/applications"
+cp "$ROOT/data/org.larchos.OneDrive.desktop" "$APPDIR/usr/share/applications/"
 cp "$ROOT/data/org.larchos.OneDrive.svg" "$APPDIR/"
 # AppStream metadata, with this build as its release
 mkdir -p "$APPDIR/usr/share/metainfo"
